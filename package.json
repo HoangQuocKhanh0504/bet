@@ -1,0 +1,16 @@
+{
+  "name": "web-interface",
+  "version": "1.0.0",
+  "description": "Web interface for monitoring",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.22.1",
+    "socket.io": "^4.8.3",
+    "ws": "^8.19.0"
+  }
+}
