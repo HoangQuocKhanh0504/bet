@@ -1,7 +1,7 @@
 const WebSocket = require('ws');
 const http = require('http');
 
-// Tạo HTTP server đơn giản
+// Tạo HTTP server đơn giản (để health check ping)
 const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('Student Management WebSocket Server\n');
@@ -17,7 +17,7 @@ const students = new Map(); // studentId -> {ws, usermasy, info}
 // Khi có kết nối mới
 wss.on('connection', (ws) => {
     console.log('📡 New connection');
-    
+
     ws.on('message', (message) => {
         try {
             const data = JSON.parse(message);
@@ -26,25 +26,24 @@ wss.on('connection', (ws) => {
             console.error('❌ Parse error:', error.message);
         }
     });
-    
+
     ws.on('close', () => {
-        // Xóa server connection
+        // Server GUI ngắt
         if (ws === serverConnection) {
             serverConnection = null;
             console.log('🔴 Server disconnected');
         }
-        
-        // Xóa học sinh
+
+        // Student ngắt
         for (const [studentId, studentData] of students) {
             if (studentData.ws === ws) {
                 students.delete(studentId);
                 console.log(`👋 Student disconnected: ${studentId}`);
-                
-                // Thông báo cho server
+
                 if (serverConnection) {
                     serverConnection.send(JSON.stringify({
                         type: 'student_disconnected',
-                        studentId: studentId,
+                        studentId,
                         usermasy: studentData.usermasy,
                         timestamp: new Date().toISOString()
                     }));
@@ -61,84 +60,70 @@ function handleMessage(ws, data) {
         case 'register_server':
             serverConnection = ws;
             console.log('✅ Server registered');
-            
-            // Gửi danh sách học sinh hiện tại
-            const studentList = Array.from(students.entries()).map(([id, data]) => ({
-                studentId: id,
-                usermasy: data.usermasy,
-                info: data.info
-            }));
-            
+
             ws.send(JSON.stringify({
                 type: 'student_list',
-                students: studentList,
-                count: studentList.length
+                students: Array.from(students.entries()).map(([id, s]) => ({
+                    studentId: id,
+                    usermasy: s.usermasy,
+                    info: s.info
+                })),
+                count: students.size
             }));
             break;
-            
+
         case 'register_student':
-            const studentId = data.studentId;
-            const usermasy = data.usermasy || 'Unknown';
-            
-            students.set(studentId, {
-                ws: ws,
-                usermasy: usermasy,
+            students.set(data.studentId, {
+                ws,
+                usermasy: data.usermasy || 'Unknown',
                 info: data.info || {},
                 connectedAt: new Date().toISOString()
             });
-            
-            console.log(`✅ Student registered: ${studentId} (${usermasy})`);
-            
-            // Thông báo cho server
+
+            console.log(`✅ Student registered: ${data.studentId}`);
+
             if (serverConnection) {
                 serverConnection.send(JSON.stringify({
                     type: 'student_connected',
-                    studentId: studentId,
-                    usermasy: usermasy,
+                    studentId: data.studentId,
+                    usermasy: data.usermasy,
                     info: data.info || {},
                     timestamp: new Date().toISOString()
                 }));
             }
             break;
-            
+
         case 'student_heartbeat':
-            // Cập nhật thời gian cuối
-            const studentData = students.get(data.studentId);
-            if (studentData) {
-                studentData.lastHeartbeat = new Date().toISOString();
-                
-                // Forward đến server nếu có
-                if (serverConnection) {
-                    serverConnection.send(JSON.stringify({
-                        type: 'student_heartbeat',
-                        studentId: data.studentId,
-                        usermasy: studentData.usermasy,
-                        timestamp: new Date().toISOString()
-                    }));
-                }
+            const s = students.get(data.studentId);
+            if (s && serverConnection) {
+                s.lastHeartbeat = new Date().toISOString();
+                serverConnection.send(JSON.stringify({
+                    type: 'student_heartbeat',
+                    studentId: data.studentId,
+                    usermasy: s.usermasy,
+                    timestamp: new Date().toISOString()
+                }));
             }
             break;
-            
+
         case 'server_command':
-            // Forward lệnh từ server đến học sinh cụ thể
-            const targetStudent = students.get(data.targetStudentId);
-            if (targetStudent && targetStudent.ws.readyState === WebSocket.OPEN) {
-                targetStudent.ws.send(JSON.stringify(data));
+            const target = students.get(data.targetStudentId);
+            if (target?.ws.readyState === WebSocket.OPEN) {
+                target.ws.send(JSON.stringify(data));
             }
             break;
     }
 }
 
-// Khởi động server
-const PORT = 3000;
+// 🚨 QUAN TRỌNG: dùng PORT từ môi trường (health check cần)
+const PORT = process.env.PORT || 8000;
+
 server.listen(PORT, () => {
-    console.log(`🚀 WebSocket Server running on ws://localhost:${PORT}`);
-    console.log('\n📋 Ready for:');
-    console.log('   1. Server (a.py) - GUI application');
-    console.log('   2. Students (b.py) - Auto connect on startup');
+    console.log(`🚀 WebSocket Server running on port ${PORT}`);
+    console.log('📋 Ready for server & students');
 });
 
-// Dừng server khi nhận Ctrl+C
+// Dừng server khi Ctrl+C
 process.on('SIGINT', () => {
     console.log('\n👋 Shutting down server...');
     wss.close();
